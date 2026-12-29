@@ -1,0 +1,40 @@
+# HTTPS for the site named in .env. See docs/sign-in.md. Nothing here needs editing.
+{
+	admin off
+	persist_config off
+	skip_install_trust
+	# A browser sends no name when the site is an address.
+	default_sni {$HF_SITE_NAME}
+	servers {
+		protocols h1 h2
+	}
+	# No access log. Errors must not keep sign-in codes, cookies or tokens either.
+	log {
+		format filter {
+			request>uri regexp \?.* ""
+			request>headers delete
+		}
+	}
+}
+
+http:// {
+	redir https://{$HF_SITE_NAME}{uri}
+}
+
+https://{$HF_SITE_NAME} {
+	# prepare.py writes this: empty for Let's Encrypt, "tls internal" for a local name or an address.
+	import /https/tls
+
+	route {
+		# Drop every X- header from outside: addresses, schemes, names of people. Put back the two the page sends.
+		vars csrf {header.X-CSRF-Token}
+		vars background {header.X-Background}
+		request_header -X-*
+		request_header X-CSRF-Token {vars.csrf}
+		@background vars background 1
+		request_header @background X-Background 1
+
+		# Caddy adds the client's address and the scheme itself. IPv4, because the app knows Caddy by that address.
+		reverse_proxy tcp4/web-behind-caddy:8080
+	}
+}

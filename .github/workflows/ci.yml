@@ -1,0 +1,140 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  secret-scan:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan Git history with gitleaks
+        run: |
+          set -euo pipefail
+          version=8.30.1
+          archive="gitleaks_${version}_linux_x64.tar.gz"
+          tools=$(mktemp -d "$RUNNER_TEMP/gitleaks.XXXXXX")
+          curl -fsSL --max-time 120 -o "$tools/$archive" "https://github.com/gitleaks/gitleaks/releases/download/v$version/$archive"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $tools/$archive" | sha256sum -c -
+          tar -xzf "$tools/$archive" -C "$tools" gitleaks
+          # Built-in rules only, so a repo file cannot switch them off.
+          printf '[extend]\nuseDefault = true\n' > "$tools/rules.toml"
+          # gitleaks exits 0 when git log fails, so require a real commit count.
+          "$tools/gitleaks" git --no-color --config "$tools/rules.toml" --redact=100 \
+            --log-opts='--all --full-history -m' . 2>&1 | tee "$tools/scan.log"
+          grep -Eq '[1-9][0-9]* commits scanned' "$tools/scan.log"
+          ! grep -q ' ERR ' "$tools/scan.log"
+
+  rollup:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prove the rollup on synthetic flows
+        run: |
+          set -euo pipefail
+          tools=$(mktemp -d "$RUNNER_TEMP/clickhouse.XXXXXX")
+          trap 'rm -rf "$tools"' EXIT
+          CLICKHOUSE=$(dev/fetch-clickhouse.sh "$tools/server")
+          # A tenth of the default flow rate, to fit a 1 CPU, 2 GB runner.
+          CLICKHOUSE="$CLICKHOUSE" WORK="$tools/prove" DAYS=1 SWITCH=130000 GATEWAY=200000 dev/prove.sh
+
+  benchmark:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Benchmark the API on fixed flows
+        run: |
+          set -euo pipefail
+          PIP_CONFIG_FILE=/dev/null python -m pip --isolated install --index-url https://pypi.org/simple --require-hashes --only-binary=:all: -r requirements-dev.lock
+          tools=$(mktemp -d "$RUNNER_TEMP/clickhouse.XXXXXX")
+          trap 'rm -rf "$tools"' EXIT
+          CLICKHOUSE=$(dev/fetch-clickhouse.sh "$tools/server")
+          CLICKHOUSE="$CLICKHOUSE" python -m pytest -qs tests/benchmark.py --basetemp "$tools/test"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: benchmark
+          path: ${{ runner.temp }}/benchmark.jsonl
+          if-no-files-found: error
+
+  api:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Check dependency locks offline
+        run: python scripts/dependency_locks.py check
+      - name: Install Python dependencies
+        run: |
+          PIP_CONFIG_FILE=/dev/null python -m pip --isolated install --index-url https://pypi.org/simple --require-hashes --only-binary=:all: -r requirements-dev.lock
+      - name: Check Python dependency licenses
+        run: python scripts/check_licenses.py
+      - name: Check settings reference
+        run: python scripts/check_settings_docs.py
+      - name: Check private names
+        env:
+          PRIVATE_NAME_PATTERNS: ${{ secrets.PRIVATE_NAME_PATTERNS }}
+        run: python scripts/check_private_names.py
+      - name: Audit installed Python dependencies
+        run: python -m pip_audit --local --progress-spinner off --cache-dir "$RUNNER_TEMP/pip-audit"
+      - name: Test the API against ClickHouse
+        run: |
+          set -euo pipefail
+          tools=$(mktemp -d "$RUNNER_TEMP/clickhouse.XXXXXX")
+          trap 'rm -rf "$tools"' EXIT
+          CLICKHOUSE=$(dev/fetch-clickhouse.sh "$tools/server")
+          export CLICKHOUSE
+          python -m pytest -q --durations=5
+
+  ui:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install Python dependencies
+        run: |
+          PIP_CONFIG_FILE=/dev/null python -m pip --isolated install --index-url https://pypi.org/simple --require-hashes --only-binary=:all: -r requirements-dev.lock
+      - name: Test the pages in Chromium, over the real API
+        run: |
+          set -euo pipefail
+          tools=$(mktemp -d "$RUNNER_TEMP/browser.XXXXXX")
+          trap 'rm -rf "$tools"' EXIT
+          CLICKHOUSE=$(dev/fetch-clickhouse.sh "$tools/clickhouse")
+          export CLICKHOUSE PLAYWRIGHT_BROWSERS_PATH="$tools/playwright"
+          libraries=$(dev/chromium-libraries.sh "$tools/libraries")
+          export FONTCONFIG_FILE="$tools/libraries/fonts.conf" LD_LIBRARY_PATH="$libraries${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          python -m playwright install chromium-headless-shell
+          # Without second variants, such as dark at 1440 px next to dark at 390 px. See pytest.ini.
+          python -m pytest -q --durations=8 tests_ui -m "not extra"

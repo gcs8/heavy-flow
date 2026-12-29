@@ -1,0 +1,326 @@
+# Native Linux Docker Engine. Keep UDP on the same address family end to end.
+networks:
+  default:
+    enable_ipv6: true
+  api: {}
+  # Only with HTTPS, and only for Caddy and web. Caddy has a fixed address outside the range for the others,
+  # because the app trusts exactly that one.
+  edge:
+    ipam:
+      config:
+        - subnet: ${HF_NETWORK:-10.231.183}.0/28
+          ip_range: ${HF_NETWORK:-10.231.183}.0/29
+  # Visitors reach Caddy through this one. Without IPv6 here they would all look like Docker's gateway.
+  front:
+    enable_ipv6: true
+volumes:
+  kafka: {}
+  data: {}
+  bootstrap: {}
+  reader: {}
+  asn: {}
+  backup: {}
+  templates: {}
+  state: {}
+  outlet: {}
+  orchestrator: {}
+  https: {}
+  validator_2026.12.0_fb25b67ad494: {}
+
+x-logs: &logs
+  driver: local
+  options: {max-size: "10m", max-file: "3"}
+
+# Generated pins: edit CHANGELOG.md, then run python3 scripts/check_release.py --sync.
+x-images:
+  app: &web-image ghcr.io/gcs8/heavy-flow:0.1.0
+  worker: &worker-image ghcr.io/gcs8/heavy-flow-worker:0.1.0
+
+x-app: &app
+  logging: *logs
+  image: *web-image
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+# A private authority to trust for single sign-on and alerts, next to the public ones.
+x-authority: &authority
+  type: bind
+  source: ${HF_CA_FILE:-/dev/null}
+  target: /ca.crt
+  read_only: true
+  bind: {create_host_path: false}
+
+# SHA-256 of /usr/local/bin/akvorado: baseline and optimized variants (v3 / v8.2).
+x-validator:
+  amd64: &amd64 >-
+    e226032a30dbefa27f81949b71345c09ee12634feeb5c98fcbbdcb6ed2f3ab93
+    5aebd1cfc21d74429b16528b786b49ec5d06d138cd2096de2ae14ac170f4e42f
+  arm64: &arm64 >-
+    4fb98277ee13af565e0eca0593bdc1564e1c6d7e4d8b1a63777889aba519845c
+    326f876dd0c09095223c03641929cb38734ea6b07e1f8646d9152208f9944e0e
+
+x-akvorado: &akvorado
+  logging: *logs
+  image: quay.io/akvorado/akvorado:2026.12.0@sha256:fb25b67ad4945cf92744b9496ad592cd3dd7dd4f73ffb65ae544c3988b64a29e
+  user: "10001:10001"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  environment: {GOMAXPROCS: "2"}
+  healthcheck:
+    test: [CMD, /usr/local/bin/akvorado, healthcheck]
+    interval: 15s
+    start_period: 60s
+    timeout: 5s
+
+services:
+  prepare:
+    <<: *app
+    command: [python, prepare.py]
+    network_mode: none
+    mem_limit: 64m
+    cpus: 0.3
+    environment: {HF_SITE_NAME: "${HF_SITE_NAME:-}"}
+    volumes:
+      - ${HF_CONFIG:-./install/akvorado.yaml}:/config/akvorado.yaml:ro
+      - bootstrap:/bootstrap
+      - outlet:/outlet
+      - orchestrator:/orchestrator
+      - reader:/reader
+      - backup:/backup
+      - templates:/run/akvorado
+      - https:/https
+
+  kafka:
+    logging: *logs
+    image: docker.io/apache/kafka:4.3.2@sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7
+    restart: unless-stopped
+    mem_limit: 704m
+    cpus: 0.36
+    volumes: ["kafka:/var/lib/kafka/data"]
+    tmpfs: [/etc/kafka/secrets, /mnt/shared/config]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: controller,broker
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@127.0.0.1:9093
+      KAFKA_LISTENERS: CLIENT://:9092,CONTROLLER://127.0.0.1:9093
+      KAFKA_ADVERTISED_LISTENERS: CLIENT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CLIENT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: CLIENT
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS: 1
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx320m
+      KAFKA_LOG4J_OPTS: -Dlog4j2.configurationFile=/opt/kafka/config/tools-log4j2.yaml
+    healthcheck:
+      test: [CMD, bash, -c, 'exec 3<>/dev/tcp/127.0.0.1/9092']
+      interval: 15s
+      start_period: 90s
+      timeout: 5s
+
+  clickhouse:
+    logging: *logs
+    image: &clickhouse docker.io/clickhouse/clickhouse-server:26.8.73.10@sha256:561b5a6c558dd63670dfcba1bdc4d5994400676fe042231004d1f113f7715272
+    restart: unless-stopped
+    stop_grace_period: 1m
+    mem_limit: 1536m
+    cpus: 0.62
+    networks: [default, api]
+    depends_on:
+      prepare: {condition: service_completed_successfully}
+    environment:
+      CLICKHOUSE_PASSWORD_FILE: /bootstrap/password
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    volumes:
+      - data:/var/lib/clickhouse
+      - bootstrap:/bootstrap:ro
+      - ./install/clickhouse.xml:/etc/clickhouse-server/config.d/heavy-flow.xml:ro
+    healthcheck:
+      test: [CMD, wget, -q, --spider, "http://127.0.0.1:8123/ping"]
+      interval: 15s
+      start_period: 60s
+      timeout: 5s
+
+  provision:
+    <<: *app
+    image: *worker-image
+    command: [python, -c, "from app.worker import provision; provision()"]
+    extends: {file: install/web.yaml, service: "provision-http${HF_SITE_NAME:+s}"}
+    networks: [default, api]
+    volumes: ["bootstrap:/bootstrap:ro", "reader:/reader"]
+    tmpfs: [/tmp]
+    mem_limit: 256m
+    depends_on:
+      prepare: {condition: service_completed_successfully}
+      clickhouse: {condition: service_healthy}
+
+  orchestrator:
+    <<: *akvorado
+    command: [orchestrator, /orchestrator/akvorado.yaml]
+    volumes: ["orchestrator:/orchestrator:ro"]
+    mem_limit: 192m
+    cpus: 0.13
+    depends_on:
+      provision: {condition: service_completed_successfully}
+      prepare: {condition: service_completed_successfully}
+      kafka: {condition: service_healthy}
+      clickhouse: {condition: service_healthy}
+
+  # Docker seeds an empty volume from the image before running the command.
+  # Run Docker's init, not the unchecked copy (which may even be truncated).
+  validator:
+    <<: *akvorado
+    init: true
+    entrypoint: [/sbin/docker-init, --version]
+    restart: "no"
+    network_mode: none
+    healthcheck: {disable: true}
+    volumes: ["validator_2026.12.0_fb25b67ad494:/usr/local/bin:ro"]
+
+  worker:
+    <<: *app
+    image: *worker-image
+    restart: unless-stopped
+    init: true
+    mem_limit: 640m
+    cpus: 0.65
+    command: [python, -m, app.worker]
+    environment:
+      HF_VALIDATOR_VOLUME: ${COMPOSE_PROJECT_NAME}_validator_2026.12.0_fb25b67ad494
+      HF_VALIDATOR_AMD64: *amd64
+      HF_VALIDATOR_ARM64: *arm64
+      HF_NETFLOW_PORT: ${HF_NETFLOW_PORT:-2055}
+      HF_IPFIX_PORT: ${HF_IPFIX_PORT:-4739}
+      HF_SFLOW_PORT: ${HF_SFLOW_PORT:-6343}
+      <<: &managed
+        HEAVY_FLOW_STATE_DIR: /state
+        HF_BRIDGES: /reader/bridges
+        HEAVY_FLOW_WEB__ORIGIN: "${HF_SITE_NAME:+https://}${HF_SITE_NAME:-${HF_WEB_ORIGIN:-}}"
+        HEAVY_FLOW_WEB__TLS_HELPER: '[${HF_SITE_NAME:+"${HF_NETWORK:-10.231.183}.10"}]'
+        SSL_CERT_FILE: /ca.crt
+        HEAVY_FLOW_MAX_MEMORY_BYTES: 350000000
+        HEAVY_FLOW_MAX_QUERIES: 2
+    tmpfs: [/tmp, /var/lib/clickhouse]
+    volumes:
+      - validator_2026.12.0_fb25b67ad494:/validator:ro,nocopy
+      - orchestrator:/orchestrator
+      - outlet:/outlet
+      - state:/state
+      - asn:/asn
+      - bootstrap:/bootstrap:ro
+      - reader:/reader:ro
+      - backup:/backup
+      - *authority
+    depends_on:
+      validator: {condition: service_completed_successfully}
+      provision: {condition: service_completed_successfully}
+      prepare: {condition: service_completed_successfully}
+      clickhouse: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, test, -f, /tmp/ready]
+      interval: 15s
+      start_period: 3m
+      timeout: 5s
+
+  outlet:
+    <<: *akvorado
+    pid: "service:signal"
+    command: [outlet, /outlet/outlet.yaml]
+    mem_limit: 640m
+    cpus: 0.32
+    volumes:
+      - templates:/run/akvorado
+      - outlet:/outlet:ro
+      - asn:/asn:ro
+    depends_on:
+      worker: {condition: service_healthy}
+      signal: {condition: service_started, restart: true}
+      orchestrator: {condition: service_healthy}
+
+  signal:
+    <<: *app
+    network_mode: none
+    restart: unless-stopped
+    init: true
+    command: [python, -m, app.collector]
+    mem_limit: 128m
+    cpus: 0.2
+    volumes: ["outlet:/outlet"]
+    depends_on:
+      prepare: {condition: service_completed_successfully}
+
+  inlet:
+    <<: *akvorado
+    command: [inlet, "http://orchestrator:8080"]
+    mem_limit: 128m
+    cpus: 0.10
+    ports:
+      - "${HF_UDP_BIND:-}${HF_NETFLOW_PORT:-2055}:2055/udp"
+      - "${HF_UDP_BIND:-}${HF_IPFIX_PORT:-4739}:4739/udp"
+      - "${HF_UDP_BIND:-}${HF_SFLOW_PORT:-6343}:6343/udp"
+    depends_on:
+      outlet: {condition: service_healthy}
+      orchestrator: {condition: service_healthy}
+
+  web:
+    <<: *app
+    extends: {file: install/web.yaml, service: "http${HF_SITE_NAME:+s}"}
+    restart: unless-stopped
+    mem_limit: 320m
+    cpus: 0.5
+    networks: [api]
+    volumes: ["reader:/reader:ro", "state:/state", *authority]
+    environment:
+      <<: *managed
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_PASSWORD_FILE: /reader/password
+    depends_on:
+      worker: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/readyz')"]
+      interval: 30s
+      start_period: 60s
+      timeout: 10s
+
+  # Never runs. install/web.yaml makes web need it, so without this profile Compose stops with this name
+  # in its message, before it changes anything.
+  COMPOSE_PROFILES-must-contain-https:
+    profiles: [https]
+    scale: 0
+    image: &caddy docker.io/library/caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+
+  caddy:
+    logging: *logs
+    image: *caddy
+    extends: {file: install/web.yaml, service: "caddy-http${HF_SITE_NAME:+s}"}
+    profiles: [https]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]  # The program does not start without it.
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    mem_limit: 128m
+    cpus: 0.3
+    networks:
+      front: {gw_priority: 1}
+      edge: {ipv4_address: "${HF_NETWORK:-10.231.183}.10"}
+    ports: ["${HF_WEB_BIND:-}80:80", "${HF_WEB_BIND:-}443:443"]
+    environment:
+      HF_SITE_NAME: ${HF_SITE_NAME:-}
+      XDG_DATA_HOME: /https
+    volumes:
+      - ./install/Caddyfile:/etc/caddy/Caddyfile:ro
+      - https:/https
+    depends_on:
+      prepare: {condition: service_completed_successfully}
+      web: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, nc, -z, 127.0.0.1, "443"]
+      interval: 15s
+      start_period: 30s
+      timeout: 5s

@@ -1,0 +1,64 @@
+<clickhouse>
+  <!-- No default HTTP routes. The server still checks the password and grants. -->
+  <http_handlers replace="1">
+    <rule>
+      <url>/ping</url><methods>HEAD,GET</methods>
+      <handler><type>ping</type></handler>
+    </rule>
+    <rule>
+      <url>/</url><methods>POST</methods>
+      <headers><X-ClickHouse-User>heavyflow_reader</X-ClickHouse-User></headers>
+      <handler><type>dynamic_query_handler</type></handler>
+    </rule>
+    <rule>
+      <handler><type>static</type><status>401</status><response_content>Use the reader account.</response_content></handler>
+    </rule>
+  </http_handlers>
+  <interserver_http_port remove="1"/>
+  <postgresql_port remove="1"/>
+  <mysql_port remove="1"/>
+  <send_crash_reports><enabled>false</enabled></send_crash_reports>
+
+  <!-- Low volume only. See ClickHouse operations/tips, "Using less than 16GB of RAM".
+       Budget 700 MB for two API queries. Leave room for inserts, merges and the allocator. -->
+  <max_server_memory_usage>1150000000</max_server_memory_usage>
+  <max_concurrent_queries>16</max_concurrent_queries>
+  <mlock_executable>false</mlock_executable>
+  <mark_cache_size>64000000</mark_cache_size>
+  <index_mark_cache_size>16000000</index_mark_cache_size>
+  <uncompressed_cache_size>0</uncompressed_cache_size>
+  <background_schedule_pool_size>8</background_schedule_pool_size>
+  <background_pool_size>3</background_pool_size>
+  <merge_tree>
+    <merge_max_block_size>2048</merge_max_block_size>
+    <number_of_free_entries_in_pool_to_execute_mutation>1</number_of_free_entries_in_pool_to_execute_mutation>
+    <number_of_free_entries_in_pool_to_execute_optimize_entire_partition>1</number_of_free_entries_in_pool_to_execute_optimize_entire_partition>
+    <number_of_free_entries_in_pool_to_lower_max_size_of_merge>1</number_of_free_entries_in_pool_to_lower_max_size_of_merge>
+  </merge_tree>
+
+  <!-- Send warnings to Docker. Keep only a week of database diagnostics. -->
+  <logger replace="1"><console>1</console><level>warning</level></logger>
+  <part_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></part_log>
+  <query_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></query_log>
+  <aggregated_zookeeper_log remove="1"/>
+  <asynchronous_insert_log remove="1"/>
+  <asynchronous_metric_log remove="1"/>
+  <background_schedule_pool_log remove="1"/>
+  <backup_log remove="1"/>
+  <blob_storage_log remove="1"/>
+  <crash_log remove="1"/>
+  <delta_lake_metadata_log remove="1"/>
+  <error_log remove="1"/>
+  <iceberg_metadata_log remove="1"/>
+  <instrumentation_trace_log remove="1"/>
+  <metric_log remove="1"/>
+  <opentelemetry_span_log remove="1"/>
+  <processors_profile_log remove="1"/>
+  <query_metric_log remove="1"/>
+  <query_thread_log remove="1"/>
+  <query_views_log remove="1"/>
+  <s3queue_log remove="1"/>
+  <text_log remove="1"/>
+  <trace_log remove="1"/>
+  <zookeeper_connection_log remove="1"/>
+</clickhouse>
