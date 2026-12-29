@@ -1,0 +1,48 @@
+name: Device that does not work
+description: Report a switch, router, firewall, or hypervisor whose flows do not show up or count right.
+labels: ["device"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Never paste real IP addresses, host names, SNMP strings, credentials, or packet captures.
+        Replace addresses with made-up ones such as `192.0.2.10` or `192.168.1.10`.
+  - type: input
+    id: device
+    attributes:
+      label: Device maker, model, and firmware
+      placeholder: "Example: MikroTik RB5009, RouterOS 7.16"
+    validations:
+      required: true
+  - type: dropdown
+    id: protocol
+    attributes:
+      label: Protocol and port
+      options:
+        - NetFlow v5 (UDP 2055)
+        - NetFlow v9 (UDP 2055)
+        - IPFIX v10 (UDP 4739 or 2055)
+        - sFlow (UDP 6343)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: sampling
+    attributes:
+      label: Sampling rate set on the device
+      placeholder: "Example: 1 in 1 (off) or 1 in 4096"
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What Heavy Flow shows
+      description: Nothing arrives, stays unknown, wrong sender address, wrong sampling rate, or wrong totals.
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Scrubbed exporter config and collector logs
+      description: Optional. Paste only scrubbed config lines and `inlet`/`outlet` log lines.
+      render: text

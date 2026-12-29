@@ -1,0 +1,46 @@
+name: heavy-flow-demo
+networks:
+  demo: {}
+services:
+  demo-db:
+    image: docker.io/clickhouse/clickhouse-server:26.8.73.10@sha256:561b5a6c558dd63670dfcba1bdc4d5994400676fe042231004d1f113f7715272
+    networks: [demo]
+    cpus: 1.5
+    mem_limit: 1200m
+    # A new database on every start. No persistent data or published database ports.
+    tmpfs: [/var/lib/clickhouse, /var/log/clickhouse-server]
+    volumes:
+      - ./install/clickhouse.xml:/etc/clickhouse-server/config.d/heavy-flow.xml:ro
+      - ./sql:/schema:ro
+      - ./dev/flows.sql:/flows.sql:ro
+      - ./demo/traffic.sql:/traffic.sql:ro
+      - ./demo/seed.sh:/docker-entrypoint-initdb.d/seed.sh:ro
+    healthcheck:
+      # The entrypoint runs a temporary server while it loads the data.
+      test: [CMD-SHELL, "grep -q ^clickhouse /proc/1/comm && wget -q --spider http://127.0.0.1:8123/ping"]
+      interval: 2s
+      start_period: 60s
+      timeout: 2s
+
+  demo-web:
+    image: ghcr.io/gcs8/heavy-flow:0.1.0
+    command: [uvicorn, "demo.web:app", --host, 0.0.0.0, --port, "8080", --no-proxy-headers]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [demo]
+    cpus: 0.5
+    mem_limit: 256m
+    ports: ["127.0.0.1:8088:8080"]
+    volumes:
+      - ./demo:/app/demo:ro
+      - ./docs/install.md:/app/install.md:ro
+      - ./docs/pictures:/app/pictures:ro
+    depends_on:
+      demo-db: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/readyz')"]
+      interval: 10s
+      start_interval: 1s
+      start_period: 30s
+      timeout: 5s

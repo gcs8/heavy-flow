@@ -1,0 +1,14 @@
+# compose.yaml adds "https" to its web service once HF_SITE_NAME is set, "http" without it. The same for two others.
+services:
+  http:
+    ports: ["${HF_WEB_BIND:-}${HF_WEB_PORT:-8080}:8080"]
+  https:
+    # No port: only Caddy gets in. It looks for this name, so a Caddy left running after HTTPS is off reaches nothing.
+    networks: {edge: {aliases: [web-behind-caddy]}}
+    depends_on: {COMPOSE_PROFILES-must-contain-https: {condition: service_started}}
+  provision-http: {}
+  provision-https:
+    networks: [front, edge]  # It lists the networks that alerts and OIDC may not call.
+  caddy-http:
+    depends_on: {HF_SITE_NAME-is-missing-in-.env: {condition: service_started}}  # Does not exist, so Compose stops.
+  caddy-https: {}

@@ -1,0 +1,41 @@
+name: Bug report
+description: Report something broken in Heavy Flow.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Never paste real IP addresses, host names, tokens, passwords, backups, or packet captures.
+        Replace addresses with made-up ones such as `192.0.2.10`.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: Describe the error or wrong behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Setup
+      description: Heavy Flow version or commit, OS, Docker and Compose versions, managed or external mode.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Scrubbed logs or errors
+      description: Optional. Remove real addresses, host names, and secrets before pasting.
+      render: text

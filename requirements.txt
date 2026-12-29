@@ -1,0 +1,8 @@
+argon2-cffi==25.1.0
+authlib==1.10.0
+# MIT. The newer MIT-0 is not in the runtime license list.
+cffi==2.0.0
+fastapi==0.165.2
+joserfc==1.8.0
+starlette==1.10.0
+uvicorn==0.55.0

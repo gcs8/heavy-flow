@@ -1,0 +1,39 @@
+<!-- Throwaway ClickHouse for dev/prove.sh and the API tests: loopback only, about 4 GB of RAM, no system log tables. -->
+<clickhouse>
+    <logger><level>warning</level><console>1</console></logger>
+    <listen_host>127.0.0.1</listen_host>
+    <tcp_port>19000</tcp_port>
+    <http_port>18123</http_port>
+    <path>./data/</path>
+    <tmp_path>./tmp/</tmp_path>
+    <user_files_path>./user_files/</user_files_path>
+    <format_schema_path>./format_schemas/</format_schema_path>
+    <max_server_memory_usage>3600000000</max_server_memory_usage>
+    <mark_cache_size>268435456</mark_cache_size>
+    <uncompressed_cache_size>0</uncompressed_cache_size>
+    <timezone>UTC</timezone>
+    <profiles>
+        <default>
+            <max_threads>4</max_threads>
+            <max_insert_threads>1</max_insert_threads>
+            <max_memory_usage>2500000000</max_memory_usage>
+            <max_bytes_before_external_group_by>1200000000</max_bytes_before_external_group_by>
+            <max_bytes_before_external_sort>1200000000</max_bytes_before_external_sort>
+        </default>
+    </profiles>
+    <quotas><default/></quotas>
+    <!-- Lets sql/reader.sql create its user. -->
+    <user_directories>
+        <users_xml><path>clickhouse.xml</path></users_xml>
+        <local_directory><path>./access/</path></local_directory>
+    </user_directories>
+    <users>
+        <default>
+            <password/>
+            <networks><ip>127.0.0.1</ip></networks>
+            <profile>default</profile>
+            <quota>default</quota>
+            <access_management>1</access_management>
+        </default>
+    </users>
+</clickhouse>

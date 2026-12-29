@@ -1,0 +1,36 @@
+{
+  "exporters": {"192.168.10.2": {"name": "switch"}, "192.168.10.1": {"name": "router"}},
+  "networks": {
+    "Home": {"cidrs": ["192.168.10.0/24"], "behind": "switch", "routed_by": "switch"},
+    "Office": {"cidrs": ["192.168.20.0/24"], "behind": "switch", "routed_by": "switch"},
+    "Servers": {"cidrs": ["192.168.30.0/24"], "behind": "switch", "routed_by": "switch"},
+    "Cameras": {"cidrs": ["192.168.40.0/24"], "behind": "switch", "routed_by": "switch"}
+  },
+  "hosts": [
+    {"name": "desk-pc", "addresses": ["192.168.10.10"], "network": "Home"},
+    {"name": "laptop", "addresses": ["192.168.10.11"], "network": "Home"},
+    {"name": "phone", "addresses": ["192.168.10.12"], "network": "Home"},
+    {"name": "tablet", "addresses": ["192.168.10.13"], "network": "Home"},
+    {"name": "tv", "addresses": ["192.168.10.14"], "network": "Home"},
+    {"name": "console", "addresses": ["192.168.10.15"], "network": "Home"},
+    {"name": "speaker", "addresses": ["192.168.10.16"], "network": "Home"},
+    {"name": "e-reader", "addresses": ["192.168.10.17"], "network": "Home"},
+    {"name": "work-pc", "addresses": ["192.168.20.10"], "network": "Office"},
+    {"name": "work-laptop", "addresses": ["192.168.20.11"], "network": "Office"},
+    {"name": "printer", "addresses": ["192.168.20.12"], "network": "Office"},
+    {"name": "scanner", "addresses": ["192.168.20.13"], "network": "Office"},
+    {"name": "office-phone", "addresses": ["192.168.20.14"], "network": "Office"},
+    {"name": "meeting-tv", "addresses": ["192.168.20.15"], "network": "Office"},
+    {"name": "nas", "addresses": ["192.168.30.10"], "network": "Servers"},
+    {"name": "backup-box", "addresses": ["192.168.30.11"], "network": "Servers"},
+    {"name": "mail", "addresses": ["192.168.30.12"], "network": "Servers"},
+    {"name": "media", "addresses": ["192.168.30.13"], "network": "Servers"},
+    {"name": "dns", "addresses": ["192.168.30.14"], "network": "Servers"},
+    {"name": "home-hub", "addresses": ["192.168.30.15"], "network": "Servers"},
+    {"name": "recorder", "addresses": ["192.168.30.16"], "network": "Servers"},
+    {"name": "camera-1", "addresses": ["192.168.40.10"], "network": "Cameras"},
+    {"name": "camera-2", "addresses": ["192.168.40.11"], "network": "Cameras"},
+    {"name": "camera-3", "addresses": ["192.168.40.12"], "network": "Cameras"},
+    {"name": "doorbell", "addresses": ["192.168.40.13"], "network": "Cameras"}
+  ]
+}

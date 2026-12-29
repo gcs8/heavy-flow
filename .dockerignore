@@ -1,0 +1,14 @@
+*
+!LICENSE
+!THIRD_PARTY_NOTICES.md
+!app
+!sql/rollup.sql
+!sql/classified.sql
+!sql/reader.sql
+!sql/check.sql
+!sql/repair.sql
+!install/*.sh
+!install/prepare.py
+!install/asn_refresh.py
+!requirements.lock
+**/__pycache__
